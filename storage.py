@@ -1,13 +1,10 @@
-"""SQLite storage for per-chat filters and seen-listing dedup.
+"""SQLite storage for per-chat filters and per-chat seen-listing dedup.
 
-filters is already keyed by chat_id, so adding multi-user support later is
-just "more rows" - no schema change needed for that part.
-
-seen_listings is a single global table (a listing is either new or not,
-regardless of who's looking). If multi-user needs per-user "already
-notified" tracking later (e.g. a second user adds filters that would have
-matched an older listing), that's a separate table to add then - not
-something to guess at now.
+Both tables are keyed by chat_id. seen_listings tracks "already notified" PER
+USER: the same listing can be new to one chat and already-seen by another, so a
+user with wide filters no longer "eats" listings before others are notified.
+Listing details (title/price/url/bedrooms) are stored per row so each user's
+"viewed" list is readable and independent.
 """
 import sqlite3
 from pathlib import Path
@@ -46,22 +43,27 @@ def init_db() -> None:
             )
             """
         )
+        # Migration to per-user seen tracking. The old seen_listings was keyed
+        # by listing_id alone (global). We rebuild it keyed by (chat_id,
+        # listing_id). Per the chosen migration, old global rows are dropped -
+        # everyone starts fresh and gets the current feed once.
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(seen_listings)")}
+        if "chat_id" not in cols:
+            conn.execute("DROP TABLE IF EXISTS seen_listings")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS seen_listings (
-                listing_id TEXT PRIMARY KEY,
-                first_seen_at TEXT NOT NULL DEFAULT (datetime('now'))
+                chat_id INTEGER NOT NULL,
+                listing_id TEXT NOT NULL,
+                title TEXT,
+                price TEXT,
+                url TEXT,
+                bedrooms INTEGER,
+                first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (chat_id, listing_id)
             )
             """
         )
-        # Migration: older DBs have seen_listings with only listing_id. Add the
-        # detail columns so the "viewed" list can show readable entries.
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(seen_listings)")}
-        for col in ("title", "price", "url"):
-            if col not in cols:
-                conn.execute(f"ALTER TABLE seen_listings ADD COLUMN {col} TEXT")
-        if "bedrooms" not in cols:
-            conn.execute("ALTER TABLE seen_listings ADD COLUMN bedrooms INTEGER")
 
 
 def register_chat(chat_id: int) -> None:
@@ -89,6 +91,13 @@ def get_all_chat_ids() -> list[int]:
         return [r["chat_id"] for r in rows]
 
 
+def remove_chat(chat_id: int) -> None:
+    """Drop a chat's filters and seen history (e.g. it blocked the bot)."""
+    with _connect() as conn:
+        conn.execute("DELETE FROM filters WHERE chat_id = ?", (chat_id,))
+        conn.execute("DELETE FROM seen_listings WHERE chat_id = ?", (chat_id,))
+
+
 def set_filter(chat_id: int, field: str, value) -> None:
     if field not in _VALID_FILTER_FIELDS:
         raise ValueError(f"Unknown filter field: {field}")
@@ -96,15 +105,17 @@ def set_filter(chat_id: int, field: str, value) -> None:
         conn.execute(f"UPDATE filters SET {field} = ? WHERE chat_id = ?", (value, chat_id))
 
 
-def is_seen(listing_id: str) -> bool:
+def is_seen(chat_id: int, listing_id: str) -> bool:
     with _connect() as conn:
         row = conn.execute(
-            "SELECT 1 FROM seen_listings WHERE listing_id = ?", (listing_id,)
+            "SELECT 1 FROM seen_listings WHERE chat_id = ? AND listing_id = ?",
+            (chat_id, listing_id),
         ).fetchone()
         return row is not None
 
 
 def mark_seen(
+    chat_id: int,
     listing_id: str,
     title: str = None,
     price: str = None,
@@ -113,19 +124,20 @@ def mark_seen(
 ) -> None:
     with _connect() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO seen_listings (listing_id, title, price, url, bedrooms) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (listing_id, title, price, url, bedrooms),
+            "INSERT OR IGNORE INTO seen_listings "
+            "(chat_id, listing_id, title, price, url, bedrooms) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (chat_id, listing_id, title, price, url, bedrooms),
         )
 
 
-def get_recent_seen(days: int = 7) -> list[dict]:
-    """Listings first seen within the last `days`, newest first."""
+def get_recent_seen(chat_id: int, days: int = 7) -> list[dict]:
+    """Listings this chat was notified about within the last `days`, newest first."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT listing_id, title, price, url, bedrooms, first_seen_at FROM seen_listings "
-            "WHERE first_seen_at >= datetime('now', ?) "
+            "WHERE chat_id = ? AND first_seen_at >= datetime('now', ?) "
             "ORDER BY first_seen_at DESC",
-            (f"-{days} days",),
+            (chat_id, f"-{days} days"),
         ).fetchall()
         return [dict(r) for r in rows]

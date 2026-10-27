@@ -1,6 +1,7 @@
 """Entry point: starts the Telegram bot and the periodic Daft.ie poll job."""
 import logging
 
+from telegram.error import Forbidden
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -39,28 +40,41 @@ async def poll_daft(context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.exception("Failed to fetch Daft.ie listings")
         return
 
-    new_count = 0
+    # Per-user dedup: each chat tracks its own "seen" set, so a user with wide
+    # filters no longer consumes listings before other users are notified.
     sent_count = 0
-    for listing in listings:
-        if storage.is_seen(listing.id):
-            continue
-        storage.mark_seen(
-            listing.id,
-            title=listing.title,
-            price=listing.price_text,
-            url=listing.url,
-            bedrooms=listing.bedrooms,
-        )
-        new_count += 1
-
-        for chat_id in chat_ids:
-            user_filters = storage.get_filters(chat_id)
-            if filters_module.matches(listing, user_filters):
-                sent_count += 1
+    for chat_id in chat_ids:
+        user_filters = storage.get_filters(chat_id)
+        for listing in listings:
+            if storage.is_seen(chat_id, listing.id):
+                continue
+            if not filters_module.matches(listing, user_filters):
+                continue
+            # Matches and is new for this chat: notify, then mark seen so the
+            # viewed list reflects exactly what this user was sent.
+            try:
                 await notifier.send_listing(context.bot, chat_id, listing)
+            except Forbidden:
+                # The user blocked the bot (or deleted the chat). Drop them so
+                # they stop breaking the poll; they can /start again later.
+                logger.info("Chat %s blocked the bot; removing it", chat_id)
+                storage.remove_chat(chat_id)
+                break  # stop sending to this dead chat
+            storage.mark_seen(
+                chat_id,
+                listing.id,
+                title=listing.title,
+                price=listing.price_text,
+                url=listing.url,
+                bedrooms=listing.bedrooms,
+            )
+            sent_count += 1
 
     logger.info(
-        "%d listings, %d new, %d sent", len(listings), new_count, sent_count
+        "%d listings, %d sent across %d chat(s)",
+        len(listings),
+        sent_count,
+        len(chat_ids),
     )
 
 

@@ -139,13 +139,13 @@ def _button_label(idx: int, row: dict) -> str:
     return label[:_BUTTON_MAXLEN]
 
 
-def _viewed_keyboard(days: int = 7):
-    """Inline keyboard of recent listings; each button links to the listing.
+def _viewed_keyboard(chat_id: int, days: int = 7):
+    """Inline keyboard of this chat's recent listings; each button links out.
 
     Returns (text, InlineKeyboardMarkup|None). Only rows with a URL become
     buttons (older rows predate detail-saving and have no link).
     """
-    rows = [r for r in storage.get_recent_seen(days=days) if r.get("url")]
+    rows = [r for r in storage.get_recent_seen(chat_id, days=days) if r.get("url")]
     if not rows:
         return (f"No listings shown in the last {days} days yet.", None)
     rows = rows[:VIEWED_LIMIT]
@@ -179,7 +179,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             "⭐ My saved\n\nUnder construction — saving listings is coming later."
         )
     elif text == BTN_VIEWED:
-        msg, keyboard = _viewed_keyboard()
+        msg, keyboard = _viewed_keyboard(chat_id)
         await update.message.reply_text(msg, reply_markup=keyboard)
     # anything else: ignore free text
 

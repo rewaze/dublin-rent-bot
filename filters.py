@@ -3,7 +3,13 @@ from models import Listing
 
 
 def matches(listing: Listing, saved_filters: dict) -> bool:
-    if saved_filters.get("max_price") and listing.price_value:
+    if saved_filters.get("max_price"):
+        # Unknown price + a price cap set -> can't confirm it's within budget,
+        # so skip it (same stance as furnished below). This stops listings with
+        # an unparseable price ("Price on request", odd formats) from slipping
+        # through a max_price filter.
+        if listing.price_value is None:
+            return False
         if listing.price_value > saved_filters["max_price"]:
             return False
 
