@@ -14,26 +14,36 @@ def matches(listing: Listing, saved_filters: dict) -> bool:
             return False
 
     if saved_filters.get("bedrooms"):
-        if listing.bedrooms is None or listing.bedrooms < saved_filters["bedrooms"]:
-            return False
+        # bedrooms is a comma-separated set of chosen counts (multi-select),
+        # e.g. "1,2". A listing matches only if its exact bedroom count is in
+        # the set. Unknown count + a bedrooms filter set -> can't confirm, skip
+        # it (same stance as max_price above).
+        wanted = {
+            int(n) for n in str(saved_filters["bedrooms"]).split(",") if n.strip().isdigit()
+        }
+        if wanted:
+            if listing.bedrooms is None or listing.bedrooms not in wanted:
+                return False
 
     if saved_filters.get("room_type"):
         # room_type is a comma-separated list of chosen types (multi-select).
         # A listing matches if its property_type contains ANY chosen type.
-        # NOTE: Daft search results don't expose property_type (it's always
-        # None), so this filter currently never matches anything - it's a
-        # forward-looking hook until we fetch per-listing detail pages.
+        # Daft search results don't expose property_type (it's always None), so
+        # when it's unknown we DON'T reject - we let the listing through rather
+        # than silently dropping every listing for anyone who set this filter.
         wanted = [t.strip().lower() for t in saved_filters["room_type"].split(",") if t.strip()]
-        if wanted:
-            prop = (listing.property_type or "").lower()
-            if not prop or not any(t in prop for t in wanted):
+        if wanted and listing.property_type is not None:
+            prop = listing.property_type.lower()
+            if not any(t in prop for t in wanted):
                 return False
 
     if saved_filters.get("furnished"):
-        if listing.furnished is None:
-            return False  # unknown -> can't confirm a match, so skip it
-        wants_furnished = saved_filters["furnished"].lower() == "furnished"
-        if listing.furnished != wants_furnished:
-            return False
+        # Same stance as room_type: Daft search results don't expose furnished
+        # (always None), so an unknown value passes rather than dropping every
+        # listing for anyone who set this filter.
+        if listing.furnished is not None:
+            wants_furnished = saved_filters["furnished"].lower() == "furnished"
+            if listing.furnished != wants_furnished:
+                return False
 
     return True

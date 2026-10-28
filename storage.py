@@ -14,12 +14,13 @@ import config
 DEFAULT_FILTERS = {
     "city": "dublin-city",
     "max_price": None,
-    "bedrooms": None,
-    "room_type": None,  # e.g. "apartment", "house", "studio", "room"
+    "bedrooms": None,  # comma-separated chosen counts, e.g. "1,2" (multi-select)
+    "room_type": None,  # comma-separated, e.g. "apartment,house" (multi-select)
     "furnished": None,  # "furnished" / "unfurnished" / None (any)
+    "paused": 0,  # 1 = this chat is excluded from the poll
 }
 
-_VALID_FILTER_FIELDS = {"city", "max_price", "bedrooms", "room_type", "furnished"}
+_VALID_FILTER_FIELDS = {"city", "max_price", "bedrooms", "room_type", "furnished", "paused"}
 
 
 def _connect() -> sqlite3.Connection:
@@ -37,12 +38,26 @@ def init_db() -> None:
                 chat_id INTEGER PRIMARY KEY,
                 city TEXT NOT NULL DEFAULT 'dublin-city',
                 max_price INTEGER,
-                bedrooms INTEGER,
+                bedrooms TEXT,
                 room_type TEXT,
-                furnished TEXT
+                furnished TEXT,
+                paused INTEGER NOT NULL DEFAULT 0
             )
             """
         )
+        # Migration: `paused` was added later; add the column if it's missing.
+        filter_cols = {r["name"] for r in conn.execute("PRAGMA table_info(filters)")}
+        if "paused" not in filter_cols:
+            conn.execute(
+                "ALTER TABLE filters ADD COLUMN paused INTEGER NOT NULL DEFAULT 0"
+            )
+        # Migration: `bedrooms` changed from INTEGER (min count) to TEXT
+        # (comma-separated multi-select). SQLite is typeless so the column keeps
+        # working, but old numeric values don't fit the new "exact set" meaning.
+        # One-time reset to NULL so nobody inherits a stale min-bedrooms filter.
+        if not _has_run_bedrooms_reset(conn):
+            conn.execute("UPDATE filters SET bedrooms = NULL")
+            _mark_bedrooms_reset(conn)
         # Migration to per-user seen tracking. The old seen_listings was keyed
         # by listing_id alone (global). We rebuild it keyed by (chat_id,
         # listing_id). Per the chosen migration, old global rows are dropped -
@@ -66,11 +81,34 @@ def init_db() -> None:
         )
 
 
+def _has_run_bedrooms_reset(conn: sqlite3.Connection) -> bool:
+    """True once the one-time bedrooms INTEGER->TEXT reset has been applied."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)"
+    )
+    row = conn.execute(
+        "SELECT 1 FROM migrations WHERE name = 'bedrooms_text_reset'"
+    ).fetchone()
+    return row is not None
+
+
+def _mark_bedrooms_reset(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations (name) VALUES ('bedrooms_text_reset')"
+    )
+
+
 def register_chat(chat_id: int) -> None:
-    """Ensure a filters row exists for this chat (called on /start)."""
+    """Ensure a filters row exists for this chat (called on /start).
+
+    New chats start paused=1 so the poll won't send anything until the user
+    finishes the setup wizard (which flips paused=0 on confirm). Without this,
+    a fresh chat has empty filters that match everything and would be spammed
+    mid-wizard.
+    """
     with _connect() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO filters (chat_id, city) VALUES (?, ?)",
+            "INSERT OR IGNORE INTO filters (chat_id, city, paused) VALUES (?, ?, 1)",
             (chat_id, DEFAULT_FILTERS["city"]),
         )
 

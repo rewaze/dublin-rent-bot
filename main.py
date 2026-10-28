@@ -45,6 +45,8 @@ async def poll_daft(context: ContextTypes.DEFAULT_TYPE) -> None:
     sent_count = 0
     for chat_id in chat_ids:
         user_filters = storage.get_filters(chat_id)
+        if user_filters.get("paused"):
+            continue  # this chat paused the search
         for listing in listings:
             if storage.is_seen(chat_id, listing.id):
                 continue
@@ -84,6 +86,7 @@ def main() -> None:
     application = Application.builder().token(config.BOT_TOKEN).build()
 
     application.add_handler(CommandHandler("start", bot.start))
+    application.add_handler(CommandHandler("menu", bot.menu))
     application.add_handler(
         MessageHandler(tg_filters.TEXT & ~tg_filters.COMMAND, bot.handle_text)
     )
