@@ -88,14 +88,16 @@ def _extract_listings(next_data: dict) -> list[dict]:
             "Unexpected __NEXT_DATA__ structure: couldn't find "
             "props.pageProps.listings. Run debug_daft_structure.py and check "
             "daft_debug_output.json to find the real path, then fix "
-            "_extract_listings() in scraper.py."
+            "_extract_listings() in daft_scraper.py."
         ) from exc
 
 
 def _to_listing(raw: dict) -> Listing:
     """Convert a raw Daft listing dict into our Listing model."""
     listing = raw.get("listing", raw)
-    listing_id = str(listing.get("id"))
+    # Prefix the id with the source so Daft and MyHome numeric ids can't collide
+    # in the per-chat seen_listings table (keyed by (chat_id, listing_id)).
+    listing_id = f"daft:{listing.get('id')}"
     seo_path = listing.get("seoFriendlyPath", "")
     url = f"https://www.daft.ie{seo_path}" if seo_path else ""
     price_text = listing.get("price", "")
@@ -106,6 +108,7 @@ def _to_listing(raw: dict) -> Listing:
 
     return Listing(
         id=listing_id,
+        source="daft",
         title=listing.get("title", ""),
         address=listing.get("title", ""),
         url=url,

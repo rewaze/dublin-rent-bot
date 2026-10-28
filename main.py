@@ -13,10 +13,18 @@ from telegram.ext import (
 
 import bot
 import config
+import daft_scraper
 import filters as filters_module
+import myhome_scraper
 import notifier
-import scraper
 import storage
+
+# Each entry is (name, fetch coroutine fn). A failure in one source is logged
+# and skipped so the others still get polled.
+SOURCES = [
+    ("Daft.ie", daft_scraper.fetch_listings),
+    ("MyHome.ie", myhome_scraper.fetch_listings),
+]
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,11 +42,19 @@ async def poll_daft(context: ContextTypes.DEFAULT_TYPE) -> None:
     if not chat_ids:
         return  # nobody has run /start yet
 
-    try:
-        listings = await scraper.fetch_listings()
-    except Exception:
-        logger.exception("Failed to fetch Daft.ie listings")
-        return
+    # Fetch from every source; one source failing shouldn't sink the others.
+    listings = []
+    for name, fetch in SOURCES:
+        try:
+            source_listings = await fetch()
+        except Exception:
+            logger.exception("Failed to fetch listings from %s", name)
+            continue
+        logger.info("%s: %d listings", name, len(source_listings))
+        listings.extend(source_listings)
+
+    if not listings:
+        return  # every source failed or returned nothing
 
     # Per-user dedup: each chat tracks its own "seen" set, so a user with wide
     # filters no longer consumes listings before other users are notified.

@@ -5,7 +5,8 @@ from typing import Optional
 
 @dataclass
 class Listing:
-    id: str
+    id: str  # unique across sources; prefixed with the source, e.g. "daft:123"
+    source: str  # which site this came from: "daft" / "myhome"
     title: str
     address: str
     url: str
