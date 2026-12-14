@@ -35,6 +35,8 @@ logging.basicConfig(
     ],
 )
 logger = logging.getLogger(__name__)
+# httpx logs every request URL at INFO, and Telegram's URL contains the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 async def poll_daft(context: ContextTypes.DEFAULT_TYPE) -> None:
