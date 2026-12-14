@@ -1,24 +1,15 @@
 """
-Run this locally (on your Windows machine - it needs real internet access
-to daft.ie, which the environment that wrote this script doesn't have).
+Debug helper: dumps the structured data from Daft.ie's Dublin rental search
+page to daft_debug_output.json, next to this file.
 
-Daft.ie sits behind Cloudflare bot protection, which blocks plain headless
-Playwright (you'll see a "Just a moment..." page instead of real content).
-This uses Patchright (a stealth-patched Playwright fork) with a real,
-locally installed Chrome in headed mode - a visible Chrome window will pop
-up and load the page. Don't interact with/close it manually; let the
-script close it.
+Use it when daft_scraper.py stops finding listings (for example after a
+Daft.ie redesign) to see the current page structure and update the field
+mappings. Like the scraper, it opens a real Chrome window through Patchright
+because Daft.ie doesn't serve the page to headless browsers; let the script
+close the window itself.
 
-It loads the Daft.ie Dublin rental search page and dumps whatever
-structured data it can find to daft_debug_output.json, next to this file.
-That output is what scraper.py's parsing logic needs to be built against.
-
-First-time setup (from the dublin-rent-bot folder, with the venv active):
-    ..\\venv\\Scripts\\pip.exe install -r requirements.txt
-    ..\\venv\\Scripts\\patchright.exe install chrome
-
-Usage:
-    ..\\venv\\Scripts\\python.exe debug_daft_structure.py
+Usage (with the venv active):
+    python debug_daft_structure.py
 """
 import asyncio
 import json
